@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#202226" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icon.png" />
+  <title>Sumi Studio</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">S</span><span>SUMI <small>STUDIO</small></span></div>
+    <div class="view-controls" aria-label="キャンバス表示">
+      <button id="zoomOutBtn" title="縮小" aria-label="縮小">−</button>
+      <button id="zoomInBtn" title="拡大" aria-label="拡大">＋</button>
+      <button id="rotateLeftBtn" title="左に回転" aria-label="左に回転">↶</button>
+      <button id="rotateRightBtn" title="右に回転" aria-label="右に回転">↷</button>
+      <button id="flipBtn" title="左右反転" aria-label="左右反転" aria-pressed="false">↔</button>
+      <button id="resetViewBtn" title="表示リセット" aria-label="表示リセット">⌂</button>
+      <span id="zoomInfo">100%</span>
+      <button id="fullscreenBtn" title="全画面表示" aria-label="全画面表示">⛶</button>
+    </div>
+    <div class="top-actions">
+      
+      <span id="saveStatus" class="save-status" role="status">準備完了</span>
+      <button id="retrySaveBtn" class="top-btn" hidden>保存再試行</button>
+      <button id="undoBtn" class="icon-btn" title="元に戻す" aria-label="元に戻す" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h9a7 7 0 0 1 7 7v2"/></svg></button>
+      <button id="redoBtn" class="icon-btn" title="やり直す" aria-label="やり直す" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5m5 5h-9a7 7 0 0 0-7 7v2"/></svg></button>
+      <button id="saveProjectBtn" class="top-btn">プロジェクト保存</button>
+      <button id="newProjectBtn" class="top-btn">新規</button>
+      <button id="loadProjectBtn" class="top-btn">読み込み</button>
+      <button id="exportBtn" class="top-btn primary">PNG書き出し</button>
+      <input id="projectFile" type="file" accept=".sumi,application/json" hidden />
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="toolbar panel">
+      <button class="tool-btn active" data-tool="brush" title="ブラシ" aria-label="ブラシ"><svg viewBox="0 0 24 24"><path d="m4 20 4.2-1 10.9-10.9a2.5 2.5 0 0 0-3.5-3.5L4.7 15.5 4 20Z"/><path d="m14.5 6.5 3 3M4 20h5"/></svg></button>
+      <button class="tool-btn" data-tool="eraser" title="消しゴム" aria-label="消しゴム"><svg viewBox="0 0 24 24"><path d="m7 16 8.8-9a2 2 0 0 1 2.9 0l1.3 1.3a2 2 0 0 1 0 2.8L11 20H7l-4-4 8.8-9"/><path d="m11 20 6-6"/></svg></button>
+      <button class="tool-btn" data-tool="bucket" title="バケツ塗り" aria-label="バケツ塗り"><svg viewBox="0 0 24 24"><path d="m4 11 8-8 8 8-8 8-8-8Zm0 0h16M8 2l7 7M20 15s-2 3-2 4a2 2 0 0 0 4 0c0-1-2-4-2-4Z"/></svg></button>
+      <button class="tool-btn" data-tool="lasso" title="投げ縄塗り" aria-label="投げ縄塗り"><svg viewBox="0 0 24 24"><path d="M18 15c3-2 4-5 2-8-3-5-12-5-16 0-4 5 0 10 7 11 5 1 9-1 9-4 0-2-4-3-6-1-3 3-2 7 2 9"/></svg></button>
+      <div class="tool-separator"></div>
+      <input id="colorInput" class="color-input" type="color" value="#252525" aria-label="色" />
+      <div class="brush-sliders">
+        <div class="vertical-control">
+          
+          <input id="sizeInput" type="range" min="1" max="100" value="8" orient="vertical" aria-label="ブラシサイズ" />
+          <output id="sizeValue">8 px</output>
+        </div>
+        <div class="vertical-control">
+          
+          <input id="opacityInput" type="range" min="1" max="100" value="100" orient="vertical" aria-label="ブラシ不透明度" />
+          <output id="opacityValue">100%</output>
+        </div>
+      </div>
+      <div class="tool-separator"></div>
+      <label class="touch-toggle" title="指での描画を許可">
+        <input id="touchDrawToggle" type="checkbox" />
+        <span class="toggle-ui"></span>
+        <span class="touch-toggle-text"><small>指で描画</small></span>
+      </label>
+    </aside>
+
+    <section class="canvas-area" aria-label="描画キャンバス">
+      <div id="canvasViewport" class="canvas-viewport">
+        <div id="canvasStack" class="canvas-stack" aria-label="描画キャンバス"></div>
+      </div>
+      <div class="canvas-footer"><span id="canvasInfo">1600 × 1000 px</span></div>
+    </section>
+
+    <aside class="layers-panel panel">
+      <div class="layers-heading">
+        <div><div class="panel-heading">レイヤー</div><div class="layer-count" id="layerCount">1 layer</div></div>
+        <button id="addLayerBtn" class="add-btn" title="レイヤー追加" aria-label="レイヤー追加"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+      <div id="layerList" class="layer-list"></div>
+      <div class="layer-actions" aria-label="レイヤー操作">
+        <button id="moveUpBtn" title="上へ移動" aria-label="上へ移動">↑</button>
+        <button id="moveDownBtn" title="下へ移動" aria-label="下へ移動">↓</button>
+        <button id="renameBtn" title="名前を変更" aria-label="名前を変更"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4-1 12-12-3-3L5 16l-1 4Z"/></svg></button>
+        <button id="clipBtn" title="下のレイヤーでクリッピング" aria-label="クリッピング" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13h14v7H5zM8 4h11v6H8zM11 10v3"/></svg></button>
+        <button id="duplicateBtn" title="複製" aria-label="複製">複製</button>
+        <button id="deleteBtn" title="レイヤーを削除" aria-label="レイヤーを削除">削除</button>
+      </div>
+      <div class="layer-properties">
+        <div class="property-heading">不透明度 <output id="layerOpacityValue">100%</output></div>
+        <input id="layerOpacityInput" type="range" min="0" max="100" value="100" aria-label="レイヤー不透明度" />
+        <button id="clearLayerBtn" class="clear-layer-btn" title="選択中のレイヤーを消去"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg><span>レイヤーを消去</span></button>
+      </div>
+    </aside>
+  </main>
+  <dialog id="newDialog">
+    <form id="newForm">
+      <h2>新規プロジェクト</h2>
+      <label>プリセット
+        <select id="presetInput">
+          <option value="1600x1000">1600 × 1000</option>
+          <option value="1920x1080">1920 × 1080</option>
+          <option value="1080x1920">1080 × 1920</option>
+          <option value="2048x2048">2048 × 2048</option>
+          <option value="custom">カスタム</option>
+        </select>
+      </label>
+      <div class="dimension-inputs">
+        <label>幅（px）<input id="widthInput" type="number" min="128" max="4096" value="1600" required /></label>
+        <label>高さ（px）<input id="heightInput" type="number" min="128" max="4096" value="1000" required /></label>
+      </div>
+      <p id="newError" class="dialog-error" role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" id="previousBtn">前の作品を復元</button>
+        <button type="button" id="cancelNewBtn">取消</button>
+        <button type="submit" class="primary" id="createBtn">作成</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="nameDialog">
+    <form id="nameForm">
+      <h2 id="nameHeading">保存</h2>
+      <label>ファイル名<input id="fileNameInput" type="text" maxlength="120" required /></label>
+      <div class="dialog-actions">
+        <button type="button" id="cancelNameBtn">取消</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="actionDialog">
+    <form id="actionForm">
+      <p id="actionMessage"></p>
+      <div class="dialog-actions">
+        <button type="button" id="actionCancel">取消</button>
+        <button type="submit" class="primary" id="actionOk">実行</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="renameDialog">
+    <form id="renameForm">
+      <h2>レイヤー名</h2>
+      <label>名前<input id="renameInput" type="text" maxlength="120" required /></label>
+      <div class="dialog-actions">
+        <button type="button" id="renameCancel">取消</button>
+        <button type="submit" class="primary">変更</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="fillProgress" class="fill-progress" role="status" hidden>
+    塗りつぶし中… <button id="cancelFillBtn">取消</button>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>
