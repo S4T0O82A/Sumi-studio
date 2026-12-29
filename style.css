@@ -101,3 +101,6 @@ dialog input{-webkit-user-select:text;user-select:text;-webkit-touch-callout:def
 .fill-progress button{background:#424750;border:1px solid var(--line);border-radius:5px;padding:5px 10px;margin-left:8px}
 
 .brand .brand-version{font-size:10px;letter-spacing:0;color:var(--muted);display:inline-block;font-weight:600}
+
+#diagnosticDialog p{font-size:12px;line-height:1.6;color:var(--muted)}
+#diagnosticDialog [hidden]{display:none}

@@ -9,11 +9,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.png" />
   <title>Sumi Studio</title>
-  <link rel="stylesheet" href="style.css?v=0.11" />
+  <link rel="stylesheet" href="style.css?v=0.12" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">S</span><span>SUMI <small>STUDIO</small></span><span class="brand-version">v0.11</span></div>
+    <div class="brand"><span class="brand-mark">S</span><span>SUMI <small>STUDIO</small></span><span class="brand-version">v0.12</span></div>
     <div class="view-controls" aria-label="キャンバス表示">
       <button id="zoomOutBtn" title="縮小" aria-label="縮小">−</button>
       <button id="zoomInBtn" title="拡大" aria-label="拡大">＋</button>
@@ -95,6 +95,33 @@
       </div>
     </aside>
   </main>
+  <dialog id="diagnosticDialog">
+    <h2 id="diagTitle">入力診断</h2>
+    <p id="diagSummary"></p>
+    <div id="diagStartFields">
+      <label>計測名
+        <input id="diagLabel" type="text" value="高速ストローク" maxlength="80" />
+      </label>
+      <p>開始後はダイアログが閉じます。描き終えたら「計測終了」を押してください。</p>
+    </div>
+    <div id="diagReviewFields" hidden>
+      <label>実際に描こうとした本数
+        <input id="diagIntended" type="number" min="0" max="10000" inputmode="numeric" />
+      </label>
+      <label>画面で確認できた本数
+        <input id="diagVisible" type="number" min="0" max="10000" inputmode="numeric" />
+      </label>
+      <label>メモ
+        <input id="diagNotes" type="text" maxlength="300" placeholder="例 途中で3本抜けた" />
+      </label>
+    </div>
+    <div class="dialog-actions">
+      <button id="diagCloseBtn" type="button">閉じる</button>
+      <button id="diagExportBtn" type="button" hidden>診断JSON保存</button>
+      <button id="diagReviewBtn" type="button" class="primary" hidden>本数を記録</button>
+      <button id="diagStartBtn" type="button" class="primary">計測開始</button>
+    </div>
+  </dialog>
   <dialog id="newDialog">
     <form id="newForm">
       <h2>新規プロジェクト</h2>
@@ -152,6 +179,6 @@
     塗りつぶし中… <button id="cancelFillBtn">取消</button>
   </div>
   <div id="toast" class="toast" role="status"></div>
-  <script src="app.js?v=0.11"></script>
+  <script src="app.js?v=0.12"></script>
 </body>
 </html>

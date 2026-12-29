@@ -2,6 +2,144 @@
   'use strict';
   let W = 1600, H = 1000, projectName = '作品';
   const $ = id => document.getElementById(id);
+  // Local diagnostic sessions. Drawing continues normally while recording.
+  const diag=(()=>{
+    let run=null, sessions=[], raf=0, lastFrame=null, observer=null;
+    let strokeMap=new WeakMap(), rawContacts=new Map();
+    const now=()=>performance.now();
+    const begin=()=>run ? {session:run,time:now()} : null;
+    function duration(name,t) {
+      if(!run || !t || t.session!==run) return;
+      const ms=now()-t.time, a=run.timings[name] || (run.timings[name]={count:0,totalMs:0,maxMs:0});
+      a.count++;a.totalMs+=ms;a.maxMs=Math.max(a.maxMs,ms);
+    }
+    function startStroke(s) {
+      if(!run) return;
+      const item={number:run.strokes.length+1,pointerId:s.id,type:s.type,tool,
+        startMs:now()-run.startedMs,accepted:0,rejected:0,inkSegments:0,dabs:0,outcome:'active'};
+      run.strokes.push(item);strokeMap.set(s,item);
+    }
+    function note(name,details={}) {
+      if(run && run.appNotes.length<20000) run.appNotes.push({name,ms:now()-run.startedMs,...details});
+    }
+    function count(s,key) {const item=strokeMap.get(s);if(item) item[key]=(item[key] || 0)+1;}
+    function finish(s,outcome) {
+      const item=strokeMap.get(s);
+      if(item){item.outcome=outcome;item.endMs=now()-run.startedMs;strokeMap.delete(s);}
+    }
+    function frame(t) {
+      if(!run) return;
+      if(lastFrame!==null) {
+        const dt=t-lastFrame;
+        if(run.frameIntervalsMs.length<20000) run.frameIntervalsMs.push(dt);
+        else run.droppedFrames++;
+      }
+      lastFrame=t;raf=requestAnimationFrame(frame);
+    }
+    function raw(e) {
+      if(!run) return;
+      const onCanvas=t=>t===viewport || (t && viewport.contains(t));
+      const touches=e.changedTouches ? Array.from(e.changedTouches).filter(t=>onCanvas(t.target)) : null;
+      const id=e.pointerId;
+      if(touches ? !touches.length : !onCanvas(e.target) && !rawContacts.has(id)) return;
+      const counts=run.eventCounts;counts[e.type]=(counts[e.type] || 0)+1;
+      if(e.type==='pointerdown') rawContacts.set(id,new Set());
+      let samples=[];
+      if(!touches && e.type==='pointermove') {
+        try {samples=Array.from(e.getCoalescedEvents?.() || []);} catch {}
+      }
+      const pack=p=>({time:p.timeStamp ?? e.timeStamp,x:p.clientX,y:p.clientY,
+        pressure:p.pressure ?? p.force ?? null,id:p.pointerId ?? p.identifier ?? id,
+        pointerType:p.pointerType || e.pointerType || null,touchType:p.touchType || null});
+      const parent=touches ? null : pack(e);
+      const list=touches || samples;
+      if(!touches && e.type==='pointermove') {
+        const seen=rawContacts.get(id);
+        if(seen) for(const p of (samples.length ? samples : [e])) {
+          const key=[p.timeStamp,p.clientX,p.clientY,p.pressure].join('|');
+          run.sampleCounts.total++;
+          if(seen.has(key)) run.sampleCounts.duplicates++;
+          else seen.add(key);
+          if(seen.size>50000) seen.clear();
+        }
+      }
+      if(run.events.length<16000) {
+        if(list.length>64) run.droppedSamples+=list.length-64;
+        run.events.push({type:e.type,receivedMs:now()-run.startedMs,parent,
+          samples:list.slice(0,64).map(pack),buttons:e.buttons ?? null,
+          primary:e.isPrimary ?? null,button:e.button ?? null});
+      } else run.droppedEvents++;
+      if(e.type==='pointerup' || e.type==='pointercancel') rawContacts.delete(id);
+    }
+    function start(label) {
+      if(run) return;
+      strokeMap=new WeakMap();rawContacts=new Map();lastFrame=null;
+      run={label,startedMs:now(),events:[],strokes:[],appNotes:[],eventCounts:{},
+        sampleCounts:{total:0,duplicates:0},timings:{},frameIntervalsMs:[],
+        longTasksMs:[],droppedEvents:0,droppedSamples:0,droppedFrames:0};
+      if(typeof PerformanceObserver!=='undefined') {
+        try {
+          observer=new PerformanceObserver(list=>{
+            if(run) for(const entry of list.getEntries()) {
+              if(entry.startTime>=run.startedMs && run.longTasksMs.length<2000)
+                run.longTasksMs.push({startMs:entry.startTime-run.startedMs,durationMs:entry.duration});
+            }
+          });
+          observer.observe({type:'longtask',buffered:false});
+        } catch {observer=null;}
+      }
+      raf=requestAnimationFrame(frame);
+    }
+    function stop() {
+      if(!run) return;
+      run.durationMs=now()-run.startedMs;delete run.startedMs;
+      sessions.push(run);run=null;cancelAnimationFrame(raf);
+      if(observer){observer.disconnect();observer=null;}
+      strokeMap=new WeakMap();rawContacts.clear();lastFrame=null;
+    }
+    function bind() {
+      ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture',
+       'touchstart','touchmove','touchend','touchcancel']
+        .forEach(t=>window.addEventListener(t,raw,{capture:true,passive:true}));
+      const dialog=$('diagnosticDialog'), button=$('inputLogBtn');
+      function show(mode) {
+        $('diagStartFields').hidden=mode!=='start';
+        $('diagReviewFields').hidden=mode!=='review';
+        $('diagStartBtn').hidden=mode==='review';
+        $('diagReviewBtn').hidden=mode!=='review';
+        $('diagExportBtn').hidden=!sessions.length;
+        $('diagTitle').textContent=mode==='review' ? '手動計測を記録' : '入力診断';
+        $('diagSummary').textContent=mode==='review'
+          ? '記録したストローク開始 '+sessions.at(-1).strokes.length+' 本'
+          : '計測中は描画できます。終了後に実際の本数を入力してください。';
+        dialog.showModal();
+      }
+      button.onclick=()=>{
+        if(run){stop();button.textContent='入力診断';show('review');}
+        else show('start');
+      };
+      $('diagStartBtn').onclick=()=>{
+        const label=$('diagLabel').value || '自由計測';
+        dialog.close();start(label);button.textContent='計測終了';toast('計測中です');
+      };
+      $('diagReviewBtn').onclick=()=>{
+        const last=sessions.at(-1);
+        if(last) last.manual={intended:$('diagIntended').value==='' ? null : Number($('diagIntended').value),
+          visible:$('diagVisible').value==='' ? null : Number($('diagVisible').value),
+          notes:$('diagNotes').value};
+        $('diagIntended').value='';$('diagVisible').value='';$('diagNotes').value='';
+        dialog.close();toast('手動計測を記録しました');
+      };
+      $('diagCloseBtn').onclick=()=>dialog.close();
+      $('diagExportBtn').onclick=()=>{
+        const data={version:'0.12',secureContext:window.isSecureContext,
+          userAgent:navigator.userAgent,notes:'Local diagnostic session',sessions};
+        download(new Blob([JSON.stringify(data)],{type:'application/json'}),'sumi-diagnostics.json');
+        toast('診断 JSON を保存しました');
+      };
+    }
+    return {begin,duration,startStroke,count,finish,note,bind,active:()=>Boolean(run)};
+  })();
   const stack = $('canvasStack'), list = $('layerList');
   const mask = document.createElement('canvas');
   mask.width = W; mask.height = H;
@@ -260,6 +398,7 @@
     pushHistory(capturePatch(l)); l.ctx.clearRect(0, 0, W, H); l.pixelVersion++; lastTap = null; updateClips(l); scheduleSave(); toast('レイヤーを消去しました');
   };
   const viewport = $('canvasViewport');
+  diag.bind();
   const view = {x:0, y:0, scale:1, angle:0, flip:1};
   const touches = new Map();
   let gesture = null, singlePan = null, mousePan = null, resumePen=null, legacyStylus=null;
@@ -298,6 +437,7 @@
   $('resetViewBtn').onclick=()=>{ if(!stroke){Object.assign(view,{x:0,y:0,scale:1,angle:0,flip:1});updateView();} };
   function dab(p,size,color) {
     if(p.pressure<=0) return;
+    if(stroke) diag.count(stroke,'dabs');
     ink.fillStyle=color; ink.beginPath();
     ink.arc(p.x,p.y,Math.max(.125,size*p.pressure/2),0,Math.PI*2); ink.fill();
   }
@@ -312,8 +452,14 @@
     return {x,y,w:Math.max(0,right-x),h:Math.max(0,bottom-y)};
   }
   function curve(ctx,s,a,b,c,d) {
+    const t=diag.begin();
+    try {return curveImpl(ctx,s,a,b,c,d);}
+    finally {diag.duration(ctx===ink ? 'inkCurve' : 'previewCurve',t);}
+  }
+  function curveImpl(ctx,s,a,b,c,d) {
     const len=Math.hypot(c.x-b.x,c.y-b.y);
     if(len<.01) return;
+    if(ctx===ink) diag.count(s,'inkSegments');
     // Use the direction bisector at each sample. At a reversal the tangent
     // approaches zero, preventing the spline from looping back over itself.
     function control(prev,origin,next,sign) {
@@ -366,6 +512,7 @@
       }
     }
     if(distance<.01) {
+      diag.count(s,'rejected');
       if(p.pressure!==prev.pressure) {
         s.raw={...prev,pressure:p.pressure};
         s.points[s.points.length-1]=s.raw;
@@ -373,6 +520,7 @@
       return;
     }
     // Keep the actual sample positions and pressure. The spline smooths the path.
+    diag.count(s,'accepted');
     const q={x:p.x,y:p.y,pressure:p.pressure};
     s.points.push(q); s.raw=q; s.lastInput=performance.now(); s.hasMotion=true;
     if(s.points.length===4) {
@@ -432,6 +580,8 @@
   }
   function schedulePreview(s) {
     if (!frame) frame=requestAnimationFrame(()=>{
+      const t=diag.begin();
+      try {
       frame=0;
       if(stroke===s) {
         if(s.eraser) applyEraser(s);
@@ -440,6 +590,7 @@
           if(s.layer.clip) paintClipPreview(s);
         }
       }
+      } finally {diag.duration('previewFrame',t);}
     });
   }
   function commitMask(l,r,alpha) {
@@ -508,6 +659,7 @@
     stroke={id:e.pointerId,type:e.pointerType,startedAt:e.timeStamp,layer:l,g,raw:p,alpha,color,size:2,
       bucket:tool==='bucket',lasso:tool==='lasso',path:[p],lastInput:performance.now(),
       bounds:{x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity}};
+    diag.startStroke(stroke);
     extendBounds(stroke,p);
     if(stroke.bucket) return;
     if(maskDirty){const r=maskDirty;ink.clearRect(r.x,r.y,r.w,r.h);maskDirty=null;}
@@ -530,6 +682,7 @@
   function endSpecial(s,e) {
     if(e.type!=='pointerup'){cancelStroke();return;}
     if(s.bucket){
+      diag.finish(s,s.moved ? 'moved' : 'bucket-requested');
       stroke=null;
       if(!s.moved) bucketFill(s.layer,s.raw,s.color,s.alpha);
       return;
@@ -544,6 +697,7 @@
       scheduleSave();
     } else maskDirty=r;
     if(frame){cancelAnimationFrame(frame);frame=0;}
+    diag.finish(s,s.path.length>=3 ? 'lasso-finished' : 'empty');
     mask.remove();clipPreview?.remove();stroke=null;
   }
   function beginStroke(e) {
@@ -562,6 +716,7 @@
       size:Number($('sizeInput').value),alpha:Number($('opacityInput').value)/100,
       color:$('colorInput').value,eraser:tool==='eraser',pressureSeen:p.pressure>0,maxPressure:p.pressure,
       bounds:{x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity},lastInput:performance.now()};
+    diag.startStroke(stroke);
     if(stroke.eraser) stroke.before=snapshot(l);
     extendBounds(stroke,p);
     // Pen marks are drawn from samples; defer a stationary dab until contact ends.
@@ -578,6 +733,7 @@
   }
   function cancelStroke() {
     if(!stroke) return;
+    diag.finish(stroke,'cancelled');
     if(stroke.bucket){stroke=null;return;}
     if(frame){cancelAnimationFrame(frame);frame=0;}
     if(stroke.eraser) {replacePixels(stroke.layer,stroke.before);updateClips(stroke.layer,strokeRect(stroke));}
@@ -585,6 +741,11 @@
     mask.remove(); tail.remove(); clipPreview?.remove(); clearTail(); stroke=null;
   }
   function endStroke(e) {
+    const t=diag.begin();
+    try {return endStrokeImpl(e);}
+    finally {diag.duration('finishStroke',t);}
+  }
+  function endStrokeImpl(e) {
     const s=stroke; if(!s || s.id!==e.pointerId) return;
     if(s.bucket || s.lasso){endSpecial(s,e);return;}
     if(e.type!=='pointerup' && (s.type==='touch' || (s.type==='pen' && !s.hasMotion))) {
@@ -612,6 +773,7 @@
     }
     maskDirty=rect; mask.remove(); tail.remove(); clipPreview?.remove(); stroke=null; s.layer.pixelVersion++;
     updateClips(s.layer,rect);
+    diag.finish(s,patch ? 'committed' : 'no-patch');
     if(patch) {pushHistory(patch); scheduleSave();}
   }
   function recoverStroke() {
@@ -652,6 +814,7 @@
     return Number.isFinite(p.x) && p.x>=0 && p.y>=0 && p.x<W && p.y<H;
   }
   function down(e) {
+    diag.note('appDown',{id:e.pointerId,type:e.pointerType,button:e.button,buttons:e.buttons,legacy:Boolean(e.legacy)});
     if(legacyStylus!==null && !e.legacy && (e.pointerType==='pen' || e.pointerType==='touch')) return;
     resumePen=null;
     if(stroke && e.pointerType!=='touch' &&
@@ -662,7 +825,9 @@
       e.preventDefault(); mousePan={id:e.pointerId,x:e.clientX,y:e.clientY,baseX:view.x,baseY:view.y};
       capture(e.pointerId); return;
     }
-    if(e.button!==0 || fillBusy) return;
+    if(e.button!==0 || fillBusy) {
+      diag.note('downIgnored',{id:e.pointerId,reason:fillBusy ? 'fillBusy' : 'button'});return;
+    }
     if(e.pointerType==='pen') {
       if(stroke && stroke.type==='touch') cancelStroke();
       touches.clear(); gesture=null; singlePan=null;
@@ -678,7 +843,9 @@
         singlePan={id:e.pointerId,x:e.clientX,y:e.clientY,baseX:view.x,baseY:view.y,moved:false}; return;
       }
     }
-    if(stroke || !hitCanvas(e)) return;
+    if(stroke || !hitCanvas(e)) {
+      diag.note('downIgnored',{id:e.pointerId,reason:stroke ? 'strokeActive' : 'outsideCanvas'});return;
+    }
     e.preventDefault();
     // A pen/mouse bucket is a click action, so minor tip movement cannot cancel it.
     if(tool==='bucket' && e.pointerType!=='touch') {
@@ -692,6 +859,11 @@
     beginStroke(e); if(stroke) capture(e.pointerId);
   }
   function move(e) {
+    const t=diag.begin();
+    try {return moveImpl(e);}
+    finally {diag.duration('moveHandler',t);}
+  }
+  function moveImpl(e) {
     if(mousePan && mousePan.id===e.pointerId) {
       view.x=mousePan.baseX+e.clientX-mousePan.x;view.y=mousePan.baseY+e.clientY-mousePan.y;updateView();return;
     }
@@ -730,7 +902,9 @@
     for(const ev of samples) {
       if(ev.pointerId != null && ev.pointerId!==s.id) continue;
       if(Number.isFinite(ev.timeStamp)) {
-        if(Number.isFinite(s.sampleTime) && ev.timeStamp<s.sampleTime) continue;
+        if(Number.isFinite(s.sampleTime) && ev.timeStamp<s.sampleTime) {
+          diag.count(s,'rejected');continue;
+        }
         s.sampleTime=ev.timeStamp;
       }
       if(!Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) continue;
@@ -805,61 +979,6 @@
     const p=stylusEvent(t,e,type==='touchend'?'pointerup':'pointercancel');
     p.preventDefault();finish(p);legacyStylus=null;resumePen=null;
   },{passive:false,capture:true}));
-  // Record every input type over the canvas, including unclassified touches.
-  // Recording is local and begins only after the user enables it.
-  {
-    let recording=false, started=0;
-    const entries=[], counts={}, contacts=new Set();
-    const onCanvas=target=>target===viewport || (target && viewport.contains(target));
-    function record(e) {
-      if(!recording) return;
-      const touchList=e.changedTouches ? Array.from(e.changedTouches) : null;
-      const key='p:'+e.pointerId;
-      if(touchList) {
-        if(!touchList.some(t=>onCanvas(t.target))) return;
-      } else {
-        if(!onCanvas(e.target) && !contacts.has(key)) return;
-        if(e.type==='pointerdown') contacts.add(key);
-      }
-      counts[e.type]=(counts[e.type] || 0)+1;
-      function add(p,kind,extra={}) {
-        entries.push({event:e.type,kind,t:performance.now()-started,
-          eventTime:p.timeStamp ?? e.timeStamp,id:p.pointerId ?? p.identifier,
-          x:p.clientX,y:p.clientY,pressure:p.pressure ?? p.force ?? null,
-          buttons:p.buttons ?? null,...extra});
-      }
-      if(touchList) {
-        for(const t of touchList) if(onCanvas(t.target))
-          add(t,'touch',{touchType:t.touchType ?? 'unknown'});
-      } else {
-        let samples=[];
-        try {samples=e.getCoalescedEvents?.() || [];} catch {}
-        const info={pointerType:e.pointerType || 'unknown',primary:e.isPrimary ?? null,
-          coalesced:samples.length};
-        if(e.type==='pointermove' && samples.length) samples.forEach(p=>add(p,'pointer-sample',info));
-        else add(e,'pointer',info);
-        if(e.type==='pointerup' || e.type==='pointercancel') contacts.delete(key);
-      }
-      if(entries.length>12000) entries.splice(0,entries.length-12000);
-    }
-    ['pointerdown','pointermove','pointerup','pointercancel','touchstart','touchmove','touchend','touchcancel']
-      .forEach(type=>window.addEventListener(type,record,{capture:true,passive:true}));
-    const button=$('inputLogBtn');
-    button.onclick=()=>{
-      if(!recording) {
-        entries.length=0;contacts.clear();
-        for(const k of Object.keys(counts)) delete counts[k];
-        started=performance.now();recording=true;button.textContent='入力ログ保存';
-        toast('記録中です。白紙で Pencil と指を使って試してください');return;
-      }
-      recording=false;button.textContent='入力診断';
-      const data={version:'0.11',secureContext:window.isSecureContext,userAgent:navigator.userAgent,
-        pointerEvents:typeof PointerEvent!=='undefined',durationMs:performance.now()-started,counts,entries};
-      download(new Blob([JSON.stringify(data)],{type:'application/json'}),'sumi-input-log.json');
-      entries.length=0;
-    };
-    if(window.location && new URLSearchParams(window.location.search).get('inputlog')==='1') button.onclick();
-  }
   viewport.addEventListener('contextmenu',e=>e.preventDefault());
   updateView();
   const defaults={brush:{size:8,opacity:100},eraser:{size:24,opacity:100},
@@ -1077,6 +1196,11 @@
     return data;
   }
   async function saveLocal() {
+    const t=diag.begin();
+    try {return await saveLocalImpl();}
+    finally {diag.duration('autosaveWall',t);}
+  }
+  async function saveLocalImpl() {
     if(autosaveBlocked) return;
     // Never terminate a live contact just to save. The next stroke or blur recovers a lost contact.
     if(stroke){clearTimeout(saveTimer);saveTimer=setTimeout(saveLocal,1000);return;}
