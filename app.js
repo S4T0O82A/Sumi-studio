@@ -314,13 +314,19 @@
   function curve(ctx,s,a,b,c,d) {
     const len=Math.hypot(c.x-b.x,c.y-b.y);
     if(len<.01) return;
-    // Catmull-Rom tangents, limited to prevent overshoot at sharp turns.
-    function control(from,to,origin,sign) {
-      const dx=(to.x-from.x)/6, dy=(to.y-from.y)/6, n=Math.hypot(dx,dy);
-      const k=n>len*.48 ? len*.48/n : 1;
-      return {x:origin.x+sign*dx*k,y:origin.y+sign*dy*k};
+    // Use the direction bisector at each sample. At a reversal the tangent
+    // approaches zero, preventing the spline from looping back over itself.
+    function control(prev,origin,next,sign) {
+      const ax=origin.x-prev.x, ay=origin.y-prev.y;
+      const bx=next.x-origin.x, by=next.y-origin.y;
+      const al=Math.hypot(ax,ay), bl=Math.hypot(bx,by);
+      if(al<.01 || bl<.01) return {...origin};
+      const dx=ax/al+bx/bl, dy=ay/al+by/bl, n=Math.hypot(dx,dy);
+      if(n<.01) return {...origin};
+      const reach=Math.min(al,bl)*n/6;
+      return {x:origin.x+sign*dx/n*reach,y:origin.y+sign*dy/n*reach};
     }
-    const u=control(a,c,b,1), v=control(b,d,c,-1);
+    const u=control(a,b,c,1), v=control(b,c,d,-1);
     ctx.strokeStyle=s.color; ctx.lineCap='round'; ctx.lineJoin='round';
     // Split a cubic only when pressure changes. Each piece is an exact subcurve.
     const steps=Math.max(1,Math.min(16,Math.ceil(Math.abs(c.pressure-b.pressure)*s.size/1.5)));
@@ -552,7 +558,7 @@
     if(!Number.isFinite(p.x)||!Number.isFinite(p.y)) return;
     if(tool==='bucket' || tool==='lasso'){beginSpecial(e,l,g,p);return;}
     if(maskDirty) {const r=maskDirty;ink.clearRect(r.x,r.y,r.w,r.h);maskDirty=null;}
-    stroke={id:e.pointerId,type:e.pointerType,startedAt:e.timeStamp,layer:l,g,raw:p,points:[p,p],
+    stroke={id:e.pointerId,type:e.pointerType,startedAt:e.timeStamp,sampleTime:e.timeStamp,layer:l,g,raw:p,points:[p,p],
       size:Number($('sizeInput').value),alpha:Number($('opacityInput').value)/100,
       color:$('colorInput').value,eraser:tool==='eraser',pressureSeen:p.pressure>0,maxPressure:p.pressure,
       bounds:{x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity},lastInput:performance.now()};
@@ -708,9 +714,6 @@
       resumePen=null;beginStroke(e);if(stroke) capture(e.pointerId);
     }
     const s=stroke; if(!s || s.id!==e.pointerId) return;
-    if(s.type==='pen' && e.pointerType==='pen' && e.buttons===0 && e.pressure===0) {
-      recoverStroke();return;
-    }
     e.preventDefault();
     if(s.bucket || s.lasso){
       s.lastInput=performance.now();
@@ -720,12 +723,19 @@
       moveSpecial(s,point(e,s.g));return;
     }
     let events=[];
-    try { if(typeof e.getCoalescedEvents==='function') events=e.getCoalescedEvents(); } catch {}
-    for(const ev of events) sample(s,point(ev,s.g,s.type));
-    const last=events[events.length-1];
-    if(!last || last.clientX!==e.clientX || last.clientY!==e.clientY || last.pressure!==e.pressure)
-      sample(s,point(e,s.g,s.type));
-    s.lastInput=performance.now();
+    try { if(typeof e.getCoalescedEvents==='function') events=e.getCoalescedEvents() || []; } catch {}
+    // Coalesced events are the actual samples for this dispatch. The parent
+    // event may have a different position and must not be appended as a sample.
+    const samples=events.length ? events : [e];
+    for(const ev of samples) {
+      if(ev.pointerId != null && ev.pointerId!==s.id) continue;
+      if(Number.isFinite(ev.timeStamp)) {
+        if(Number.isFinite(s.sampleTime) && ev.timeStamp<s.sampleTime) continue;
+        s.sampleTime=ev.timeStamp;
+      }
+      if(!Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) continue;
+      sample(s,point(ev,s.g,s.type));
+    }
     schedulePreview(s);
   }
   function finish(e) {
@@ -777,12 +787,9 @@
     if(legacyStylus!==null || fillBusy) return;
     const t=Array.from(e.changedTouches).find(v=>v.touchType==='stylus' && viewport.contains(v.target));
     if(!t) return;
-    if(stroke?.type==='pen') {
-      // A matching pointerdown normally precedes touchstart. Recover only a stale contact.
-      if(!Number.isFinite(e.timeStamp) || !Number.isFinite(stroke.startedAt) ||
-         e.timeStamp-stroke.startedAt<250) return;
-      recoverStroke();
-    }
+    // A stylus touch can accompany an already active pen pointer. Keep the
+    // original stream for the entire contact, regardless of its duration.
+    if(stroke?.type==='pen') return;
     legacyStylus=t.identifier;
     down(stylusEvent(t,e,'pointerdown'));
   },{passive:false,capture:true});
@@ -798,6 +805,33 @@
     const p=stylusEvent(t,e,type==='touchend'?'pointerup':'pointercancel');
     p.preventDefault();finish(p);legacyStylus=null;resumePen=null;
   },{passive:false,capture:true}));
+  // Optional, local-only diagnostics. No events are recorded unless requested.
+  if(window.location && new URLSearchParams(window.location.search).get('inputlog')==='1') {
+    const entries=[];
+    $('inputLogBtn').hidden=false;
+    function record(e) {
+      const touches=e.changedTouches ? Array.from(e.changedTouches).filter(t=>t.touchType==='stylus') : [];
+      if(!touches.length && e.pointerType!=='pen') return;
+      function add(p,kind) {
+        entries.push({event:e.type,kind,t:p.timeStamp ?? e.timeStamp,id:p.pointerId ?? p.identifier,
+          x:p.clientX,y:p.clientY,pressure:p.pressure ?? p.force,buttons:p.buttons});
+      }
+      if(touches.length) touches.forEach(t=>add(t,'stylus-touch'));
+      else {
+        let samples=[];
+        try {samples=e.getCoalescedEvents?.() || [];} catch {}
+        if(samples.length) samples.forEach(p=>add(p,'pen-sample'));
+        else add(e,'pen');
+      }
+      if(entries.length>6000) entries.splice(0,entries.length-6000);
+    }
+    ['pointerdown','pointermove','pointerup','pointercancel','touchstart','touchmove','touchend','touchcancel']
+      .forEach(type=>window.addEventListener(type,record,{capture:true,passive:true}));
+    $('inputLogBtn').onclick=()=>{
+      const data={version:'0.9',secureContext:window.isSecureContext,userAgent:navigator.userAgent,entries};
+      download(new Blob([JSON.stringify(data)],{type:'application/json'}),'sumi-input-log.json');
+    };
+  }
   viewport.addEventListener('contextmenu',e=>e.preventDefault());
   updateView();
   const defaults={brush:{size:8,opacity:100},eraser:{size:24,opacity:100},
