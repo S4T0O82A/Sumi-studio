@@ -9,11 +9,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.png" />
   <title>Sumi Studio</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=0.10" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">S</span><span>SUMI <small>STUDIO</small></span></div>
+    <div class="brand"><span class="brand-mark">S</span><span>SUMI <small>STUDIO</small></span><span class="brand-version">v0.10</span></div>
     <div class="view-controls" aria-label="キャンバス表示">
       <button id="zoomOutBtn" title="縮小" aria-label="縮小">−</button>
       <button id="zoomInBtn" title="拡大" aria-label="拡大">＋</button>
@@ -30,7 +30,7 @@
       <button id="retrySaveBtn" class="top-btn" hidden>保存再試行</button>
       <button id="undoBtn" class="icon-btn" title="元に戻す" aria-label="元に戻す" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h9a7 7 0 0 1 7 7v2"/></svg></button>
       <button id="redoBtn" class="icon-btn" title="やり直す" aria-label="やり直す" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5m5 5h-9a7 7 0 0 0-7 7v2"/></svg></button>
-      <button id="inputLogBtn" class="top-btn" hidden>入力ログ保存</button>
+      <button id="inputLogBtn" class="top-btn">入力診断</button>
       <button id="saveProjectBtn" class="top-btn">プロジェクト保存</button>
       <button id="newProjectBtn" class="top-btn">新規</button>
       <button id="loadProjectBtn" class="top-btn">読み込み</button>
@@ -152,6 +152,6 @@
     塗りつぶし中… <button id="cancelFillBtn">取消</button>
   </div>
   <div id="toast" class="toast" role="status"></div>
-  <script src="app.js"></script>
+  <script src="app.js?v=0.10"></script>
 </body>
 </html>

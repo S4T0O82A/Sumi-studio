@@ -83,7 +83,7 @@ dialog input{-webkit-user-select:text;user-select:text;-webkit-touch-callout:def
 .layer-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
 #clipBtn[aria-pressed=true]{background:#586171;color:#fff;border-color:#8793a6}
 @media(max-width:1000px){.brand small{display:none}.topbar{gap:5px}.brand{font-size:11px;gap:4px}.view-controls button{width:30px;min-width:28px}.top-actions{gap:3px}}
-@media(max-width:760px){.brand>span:not(.brand-mark){display:none}.topbar{overflow-x:auto;scrollbar-width:none}.top-actions{flex:none}}
+@media(max-width:760px){.brand>span:not(.brand-mark):not(.brand-version){display:none}.topbar{overflow-x:auto;scrollbar-width:none}.top-actions{flex:none}}
 .vertical-control.is-hidden{display:none}
 .layer-actions button{display:grid;place-items:center}
 .layer-actions button svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
@@ -99,3 +99,5 @@ dialog input{-webkit-user-select:text;user-select:text;-webkit-touch-callout:def
 .fill-progress{position:fixed;z-index:20;bottom:18px;left:50%;transform:translateX(-50%);background:#30343b;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:12px;white-space:nowrap}
 .fill-progress[hidden]{display:none}
 .fill-progress button{background:#424750;border:1px solid var(--line);border-radius:5px;padding:5px 10px;margin-left:8px}
+
+.brand .brand-version{font-size:10px;letter-spacing:0;color:var(--muted);display:inline-block;font-weight:600}

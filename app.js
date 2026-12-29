@@ -805,11 +805,12 @@
     const p=stylusEvent(t,e,type==='touchend'?'pointerup':'pointercancel');
     p.preventDefault();finish(p);legacyStylus=null;resumePen=null;
   },{passive:false,capture:true}));
-  // Optional, local-only diagnostics. No events are recorded unless requested.
-  if(window.location && new URLSearchParams(window.location.search).get('inputlog')==='1') {
+  // Diagnostics are recorded locally only after the user starts them.
+  {
+    let recording=false;
     const entries=[];
-    $('inputLogBtn').hidden=false;
     function record(e) {
+      if(!recording) return;
       const touches=e.changedTouches ? Array.from(e.changedTouches).filter(t=>t.touchType==='stylus') : [];
       if(!touches.length && e.pointerType!=='pen') return;
       function add(p,kind) {
@@ -827,10 +828,18 @@
     }
     ['pointerdown','pointermove','pointerup','pointercancel','touchstart','touchmove','touchend','touchcancel']
       .forEach(type=>window.addEventListener(type,record,{capture:true,passive:true}));
-    $('inputLogBtn').onclick=()=>{
-      const data={version:'0.9',secureContext:window.isSecureContext,userAgent:navigator.userAgent,entries};
+    const button=$('inputLogBtn');
+    button.onclick=()=>{
+      if(!recording) {
+        entries.length=0;recording=true;button.textContent='入力ログ保存';
+        toast('Pencil で症状を再現してから入力ログ保存を押してください');return;
+      }
+      recording=false;button.textContent='入力診断';
+      const data={version:'0.10',secureContext:window.isSecureContext,userAgent:navigator.userAgent,entries};
       download(new Blob([JSON.stringify(data)],{type:'application/json'}),'sumi-input-log.json');
+      entries.length=0;
     };
+    if(window.location && new URLSearchParams(window.location.search).get('inputlog')==='1') button.onclick();
   }
   viewport.addEventListener('contextmenu',e=>e.preventDefault());
   updateView();
