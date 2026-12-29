@@ -805,37 +805,56 @@
     const p=stylusEvent(t,e,type==='touchend'?'pointerup':'pointercancel');
     p.preventDefault();finish(p);legacyStylus=null;resumePen=null;
   },{passive:false,capture:true}));
-  // Diagnostics are recorded locally only after the user starts them.
+  // Record every input type over the canvas, including unclassified touches.
+  // Recording is local and begins only after the user enables it.
   {
-    let recording=false;
-    const entries=[];
+    let recording=false, started=0;
+    const entries=[], counts={}, contacts=new Set();
+    const onCanvas=target=>target===viewport || (target && viewport.contains(target));
     function record(e) {
       if(!recording) return;
-      const touches=e.changedTouches ? Array.from(e.changedTouches).filter(t=>t.touchType==='stylus') : [];
-      if(!touches.length && e.pointerType!=='pen') return;
-      function add(p,kind) {
-        entries.push({event:e.type,kind,t:p.timeStamp ?? e.timeStamp,id:p.pointerId ?? p.identifier,
-          x:p.clientX,y:p.clientY,pressure:p.pressure ?? p.force,buttons:p.buttons});
+      const touchList=e.changedTouches ? Array.from(e.changedTouches) : null;
+      const key='p:'+e.pointerId;
+      if(touchList) {
+        if(!touchList.some(t=>onCanvas(t.target))) return;
+      } else {
+        if(!onCanvas(e.target) && !contacts.has(key)) return;
+        if(e.type==='pointerdown') contacts.add(key);
       }
-      if(touches.length) touches.forEach(t=>add(t,'stylus-touch'));
-      else {
+      counts[e.type]=(counts[e.type] || 0)+1;
+      function add(p,kind,extra={}) {
+        entries.push({event:e.type,kind,t:performance.now()-started,
+          eventTime:p.timeStamp ?? e.timeStamp,id:p.pointerId ?? p.identifier,
+          x:p.clientX,y:p.clientY,pressure:p.pressure ?? p.force ?? null,
+          buttons:p.buttons ?? null,...extra});
+      }
+      if(touchList) {
+        for(const t of touchList) if(onCanvas(t.target))
+          add(t,'touch',{touchType:t.touchType ?? 'unknown'});
+      } else {
         let samples=[];
         try {samples=e.getCoalescedEvents?.() || [];} catch {}
-        if(samples.length) samples.forEach(p=>add(p,'pen-sample'));
-        else add(e,'pen');
+        const info={pointerType:e.pointerType || 'unknown',primary:e.isPrimary ?? null,
+          coalesced:samples.length};
+        if(e.type==='pointermove' && samples.length) samples.forEach(p=>add(p,'pointer-sample',info));
+        else add(e,'pointer',info);
+        if(e.type==='pointerup' || e.type==='pointercancel') contacts.delete(key);
       }
-      if(entries.length>6000) entries.splice(0,entries.length-6000);
+      if(entries.length>12000) entries.splice(0,entries.length-12000);
     }
     ['pointerdown','pointermove','pointerup','pointercancel','touchstart','touchmove','touchend','touchcancel']
       .forEach(type=>window.addEventListener(type,record,{capture:true,passive:true}));
     const button=$('inputLogBtn');
     button.onclick=()=>{
       if(!recording) {
-        entries.length=0;recording=true;button.textContent='入力ログ保存';
-        toast('Pencil で症状を再現してから入力ログ保存を押してください');return;
+        entries.length=0;contacts.clear();
+        for(const k of Object.keys(counts)) delete counts[k];
+        started=performance.now();recording=true;button.textContent='入力ログ保存';
+        toast('記録中です。白紙で Pencil と指を使って試してください');return;
       }
       recording=false;button.textContent='入力診断';
-      const data={version:'0.10',secureContext:window.isSecureContext,userAgent:navigator.userAgent,entries};
+      const data={version:'0.11',secureContext:window.isSecureContext,userAgent:navigator.userAgent,
+        pointerEvents:typeof PointerEvent!=='undefined',durationMs:performance.now()-started,counts,entries};
       download(new Blob([JSON.stringify(data)],{type:'application/json'}),'sumi-input-log.json');
       entries.length=0;
     };
